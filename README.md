@@ -28,3 +28,9 @@ Our team used daily META prices from Yahoo Finance to compare five forecasting a
 The AR(30) model reduced average error by **$2.09 per share** relative to the benchmark. The two ARIMA models and the seasonal model all had slightly higher errors than the benchmark. One test window gives limited evidence that the AR(30) advantage would persist.
 
 Team credit · Andrew Weeks, Wendell Jackson, and Nick Kraus. [View the time-series and forecasting presentation (PDF)](meta-stock-forecasting.pdf)
+
+## Where should data and AI graduates start their careers on the East Coast?
+
+Our team compared early-career job postings by location, skills, and salary adjusted for local living costs. New York had the most postings in the sample (105), while Virginia offered a higher cost-adjusted median salary ($125,025 versus $103,782 in New York). Salary disclosure varied by state, so these medians describe only postings that reported pay.
+
+Team credit · Seth Williams, Drew Jackson, and Sienna Laird. [View the East Coast data and AI careers presentation (PDF)](east-coast-data-and-ai-careers.pdf)
