@@ -1,36 +1,27 @@
 # Analytics portfolio
 
-Two questions from my AN 306 team projects guide this portfolio. Where might a new data scientist find better-paying opportunities? And how much does a more complex model improve a stock-price forecast?
+A collection of my individual and team analytics projects. Each entry describes the question we investigated, how we analyzed the data, and what we found.
 
-## Where do East Coast data science jobs pay more?
+## Credit risk in Oracle’s AI buildout
 
-Our team started with 672 job postings. We split salary ranges into numeric fields, used the midpoint of each range as the estimated salary, and standardized job titles and locations. Filtering by role, geography, and company ownership left 186 postings for comparison.
+**Does Oracle’s extra bond yield compensate investors for the cost of financing new data centers?** I used pandas to link credit-rating decisions with economic data and company filings, then compared Oracle’s bond pricing across two issues. Oracle’s FY2026 capital spending exceeded operating cash flow by **$23.7 billion**. Between February and November 2026, the premium on its new five-year debt rose from 115 to 275 basis points over Treasuries. I recommended keeping Oracle on a credit watchlist pending a comparison with similarly rated bonds.
 
-| East Coast data scientist postings | Privately held companies | Publicly traded companies |
-| --- | ---: | ---: |
-| Postings in the sample | 123 | 63 |
-| Average estimated annual salary | $125,903 | $133,373 |
+Individual project by Drew Jackson. [View the credit research presentation (PowerPoint)](ai-credit-presentation.pptx)
 
-Publicly traded companies averaged **$7,470 more** in estimated annual pay, while privately held companies accounted for about two-thirds of the openings in the sample. For a graduate building a shortlist, company ownership was useful for weighing pay against the number of opportunities. These figures describe advertised estimates and can vary with the mix of roles and locations.
+## East Coast career markets for data and AI graduates
 
-Team credit · Drew Jackson, Sarah Bottom, and Richard Gracia. [View the data cleaning and salary presentation (PDF)](east-coast-data-science-jobs.pdf)
+**Where can a graduate find both job openings and strong purchasing power?** Our team analyzed job descriptions for skill requirements, mapped hiring clusters, and adjusted advertised salaries for regional living costs. **New York led on openings (105), while Virginia offered a higher cost-adjusted median salary** ($125,025 versus $103,782 in New York). These medians cover postings that disclosed pay.
 
-## How much did a forecasting model improve on the last known META price?
+Team credit · Seth Williams, Drew Jackson, and Sienna Laird. [View the career markets presentation (PDF)](east-coast-data-and-ai-careers.pdf)
 
-Our team used daily META prices from Yahoo Finance to compare five forecasting approaches on a 60-trading-day holdout. We tested whether the price series was stationary, examined correlations between daily changes, and used the last observed price as a simple benchmark.
+## Forecasting Meta’s stock price
 
-| Forecasting approach | Average dollar error on the holdout |
-| --- | ---: |
-| Last observed price (benchmark) | $68.59 |
-| 30-lag autoregressive model, AR(30) | $66.50 |
-| ARIMA(2,1,2) | $68.69 |
+**How much could a forecasting model improve on using the last observed share price?** Our team compared five approaches on 60 trading days held out for testing. A 30-lag autoregressive model had the lowest average dollar error at **$66.50 per share**, improving on the $68.59 baseline by $2.09. Both ARIMA models and the seasonal model had slightly higher errors than the baseline in that test window.
 
-The AR(30) model reduced average error by **$2.09 per share** relative to the benchmark. The two ARIMA models and the seasonal model all had slightly higher errors than the benchmark. One test window gives limited evidence that the AR(30) advantage would persist.
+Team credit · Andrew Weeks, Wendell Jackson, and Nick Kraus. [View the forecasting presentation (PDF)](meta-stock-forecasting.pdf)
 
-Team credit · Andrew Weeks, Wendell Jackson, and Nick Kraus. [View the time-series and forecasting presentation (PDF)](meta-stock-forecasting.pdf)
+## Company ownership and East Coast data science salaries
 
-## Where should data and AI graduates start their careers on the East Coast?
+**Did publicly traded companies advertise higher pay than privately held employers?** Our team cleaned 672 job postings, converted salary ranges to midpoints, and filtered to 186 East Coast data scientist openings. Publicly traded companies averaged $133,373 versus $125,903 at privately held companies, a **$7,470 difference in estimated annual pay**. Privately held companies accounted for 123 of the 186 openings.
 
-Our team compared early-career job postings by location, skills, and salary adjusted for local living costs. New York had the most postings in the sample (105), while Virginia offered a higher cost-adjusted median salary ($125,025 versus $103,782 in New York). Salary disclosure varied by state, so these medians describe only postings that reported pay.
-
-Team credit · Seth Williams, Drew Jackson, and Sienna Laird. [View the East Coast data and AI careers presentation (PDF)](east-coast-data-and-ai-careers.pdf)
+Team credit · Drew Jackson, Sarah Bottom, and Richard Gracia. [View the salary analysis presentation (PDF)](east-coast-data-science-jobs.pdf)
