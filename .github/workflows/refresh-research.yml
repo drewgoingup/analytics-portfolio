@@ -28,3 +28,8 @@ jobs:
           git diff --cached --quiet && exit 0
           git commit -m "Refresh Investment Compass market data"
           git push
+      - name: Refresh the CDN copies
+        run: |
+          for feed in macro research; do
+            curl --fail-with-body --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/data/${feed}.json"
+          done
