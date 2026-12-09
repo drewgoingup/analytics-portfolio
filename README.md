@@ -2,6 +2,12 @@
 
 A collection of my individual and team analytics projects. Each entry describes the question we investigated, how we analyzed the data, and what we found.
 
+## Investment Compass
+
+**Independent project by Drew Jackson.** A daily research screener for stocks and ETFs listed on NYSE, NYSE American and NYSE Arca. Search by company or share class, filter by exchange, sector and trend, and compare up to five years of price history against SPY.
+
+[Explore the project and run the screener locally](projects/investment-compass/)
+
 ## Credit risk in Oracle’s AI buildout
 
 **Does Oracle’s extra bond yield compensate investors for the cost of financing new data centers?** I used pandas to link credit-rating decisions with economic data and company filings, then compared Oracle’s bond pricing across two issues. Oracle’s FY2026 capital spending exceeded operating cash flow by **$23.7 billion**. Between February and November 2026, the premium on its new five-year debt rose from 115 to 275 basis points over Treasuries. I recommended keeping Oracle on a credit watchlist pending a comparison with similarly rated bonds.

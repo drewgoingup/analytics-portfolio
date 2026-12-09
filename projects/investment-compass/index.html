@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Investment Compass · Ticker screener</title><link rel="stylesheet" href="research-desk.css"><style>
+:root{--blue:#0033a0;--ink:#142641;--muted:#56677e;--line:#d6e0f0;--soft:#eaf0ff;--pos:#087456;--neg:#b53b43;font:16px/1.5 system-ui;color:var(--ink);background:#f3f6fc}*{box-sizing:border-box}main{max-width:1300px;margin:auto;padding:1rem}.panel{background:white;border:1px solid var(--line);border-radius:10px;padding:1rem}.table-wrap{overflow:auto}th{text-align:left}.meta{color:var(--muted)}input,select,button{font:inherit}
+</style></head><body><main id="main"></main><script src="risk-charts.js"></script><script src="research-desk.js"></script><script>
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+window.CompassResearch.mount(document.querySelector('main'), new Set());
+</script></body></html>
