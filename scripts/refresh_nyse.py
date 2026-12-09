@@ -5,6 +5,7 @@ import json
 import math
 import re
 import sys
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlencode
@@ -13,7 +14,7 @@ from refresh_research import CUTOFF, NOW, ROOT, fetch, technicals
 
 DIRECTORY = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 EXCHANGES = {"N": "NYSE", "A": "NYSE American", "P": "NYSE Arca", "M": "NYSE Texas", "C": "NYSE National"}
-DEBT = re.compile(r"\b(?:ETNs?|exchange[- ]traded notes?|debentures?|(?:senior|subordinated|unsecured|convertible|perpetual|rate) notes?|notes? due|bonds? due)\b", re.I)
+DEBT = re.compile(r"\b(?:ETNs?|exchange[- ]traded notes?|debentures?|(?:senior|subordinated|unsecured|convertible|perpetual|rate|obligation) notes?|notes? (?:initially )?due|bonds? due|bifurcated option note units?|index plus trust certificates?)\b", re.I)
 OTHER = re.compile(r"\b(?:warrants?|rights to (?:purchase|acquire)|contingent value rights?|purchase contracts?|equity units|corporate units|units?,? (?:each )?(?:consisting|comprised))\b", re.I)
 
 def classify(row):
@@ -51,6 +52,21 @@ def read_directory():
         if not any(r["exchange"] == venue for r in rows.values()):
             raise ValueError(f"Missing listing venue {venue}")
     return rows, as_of.isoformat()
+
+def identify_funds(rows):
+    # Cross-check the exchange's product directory for funds without a Nasdaq ETF flag.
+    body = {"instrumentType":"EXCHANGE_TRADED_FUND","pageNumber":1,"sortColumn":"NORMALIZED_TICKER",
+            "sortOrder":"ASC","maxResultsPerPage":50000,"filterToken":""}
+    req = urllib.request.Request("https://www.nyse.com/api/quotes/filter",data=json.dumps(body).encode(),
+                                 headers={"Content-Type":"application/json","User-Agent":"Mozilla/5.0 (Investment Compass)"})
+    with urllib.request.urlopen(req,timeout=35) as response:
+        products = json.load(response)
+    if not products or len(products) != products[0]["total"]:
+        raise ValueError("Incomplete NYSE ETF directory")
+    for product in products:
+        row = rows.get(product["normalizedTicker"])
+        if row:
+            row["kind"] = "ETF"
 
 def prices(symbols):
     url = "https://query1.finance.yahoo.com/v8/finance/spark?" + urlencode({
@@ -111,6 +127,14 @@ def refresh():
         previous = {r["symbol"]:r for r in json.loads(path.read_text(encoding="utf-8"))["tickers"]}
     if previous and len(rows) < .85*len(previous):
         raise ValueError("Directory shrank unexpectedly; retaining the published feed")
+    try:
+        identify_funds(rows)
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"NYSE ETF cross-check unavailable: {exc}", file=sys.stderr)
+        for symbol,row in rows.items():
+            old = previous.get(symbol,{})
+            if old.get("name")==row["name"] and old.get("kind")=="ETF":
+                row["kind"]="ETF"
     try:
         enrich_companies(rows)
     except (ValueError, KeyError, OSError) as exc:
