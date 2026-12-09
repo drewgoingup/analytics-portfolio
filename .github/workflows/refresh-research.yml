@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - scripts/refresh_research.py
+      - scripts/refresh_nyse.py
       - .github/workflows/refresh-research.yml
 permissions:
   contents: write
@@ -16,20 +17,21 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/refresh_research.py
-      - name: Publish both validated feeds together
+      - run: python3 scripts/refresh_nyse.py
+      - name: Publish validated research and listing feeds
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- data/macro.json data/research.json
+          git add -- data/macro.json data/research.json data/nyse.json
           git diff --cached --quiet && exit 0
           git commit -m "Refresh Investment Compass market data"
           git push
       - name: Refresh the CDN copies
         run: |
-          for feed in macro research; do
+          for feed in macro research nyse; do
             curl --fail-with-body --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/data/${feed}.json"
           done

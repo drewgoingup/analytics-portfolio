@@ -1,0 +1,142 @@
+"""Generate the NYSE primary-listing screener independently of quote coverage."""
+import csv
+import io
+import json
+import math
+import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone, timedelta
+from urllib.parse import urlencode
+
+from refresh_research import CUTOFF, NOW, ROOT, fetch, technicals
+
+DIRECTORY = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
+EXCHANGES = {"N": "NYSE", "A": "NYSE American", "P": "NYSE Arca", "M": "NYSE Texas", "C": "NYSE National"}
+DEBT = re.compile(r"\b(?:ETNs?|exchange[- ]traded notes?|debentures?|(?:senior|subordinated|unsecured|convertible|perpetual|rate) notes?|notes? due|bonds? due)\b", re.I)
+OTHER = re.compile(r"\b(?:warrants?|rights to (?:purchase|acquire)|contingent value rights?|purchase contracts?|equity units|corporate units|units?,? (?:each )?(?:consisting|comprised))\b", re.I)
+
+def classify(row):
+    symbol, name = row["ACT Symbol"], row["Security Name"].strip()
+    if row["Exchange"] not in EXCHANGES or row["Test Issue"] != "N":
+        return None
+    if DEBT.search(name) and not re.search(r"\bETF\b", name, re.I):
+        return None
+    if row["ETF"] == "Y" or re.search(r"\bETF\b", name):
+        return "ETF"
+    if symbol.endswith((".W", ".R", ".U")) or OTHER.search(name):
+        return None
+    return "Stock"
+
+def read_directory():
+    raw = fetch(DIRECTORY).decode("utf-8-sig")
+    lines = raw.strip().splitlines()
+    footer = re.match(r"File Creation Time:\s*(\d{8})\d{2}:\d{2}\|", lines[-1])
+    if not footer:
+        raise ValueError("Incomplete symbol directory")
+    as_of = datetime.strptime(footer[1], "%m%d%Y").date()
+    if not -1 <= (NOW.date() - as_of).days <= 5:
+        raise ValueError(f"Unexpected directory date {as_of}")
+    rows = {}
+    for item in csv.DictReader(io.StringIO("\n".join(lines[:-1])), delimiter="|"):
+        kind = classify(item)
+        if not kind:
+            continue
+        symbol = item["ACT Symbol"]
+        if symbol in rows:
+            raise ValueError(f"Duplicate directory entry: {symbol}")
+        rows[symbol] = {"symbol":symbol, "name":item["Security Name"].strip(), "exchange":EXCHANGES[item["Exchange"]],
+                        "kind":kind, "provider_symbol":symbol.replace("$","-P").replace(".","-")}
+    for venue in ("NYSE", "NYSE Arca", "NYSE American"):
+        if not any(r["exchange"] == venue for r in rows.values()):
+            raise ValueError(f"Missing listing venue {venue}")
+    return rows, as_of.isoformat()
+
+def prices(symbols):
+    url = "https://query1.finance.yahoo.com/v8/finance/spark?" + urlencode({
+        "symbols": ",".join(symbols), "range":"1y", "interval":"1d", "indicators":"close"})
+    try:
+        body = json.loads(fetch(url))
+    except (ValueError, OSError) as exc:
+        print(f"Quote batch unavailable: {exc}", file=sys.stderr)
+        return {}
+    out = {}
+    for symbol in symbols:
+        entry = body.get(symbol) or {}
+        if entry.get("symbol") != symbol:
+            continue
+        pairs = zip(entry.get("timestamp") or [], entry.get("close") or [])
+        observations = {}
+        for ts, value in pairs:
+            if value is None or not math.isfinite(value) or value <= 0:
+                continue
+            day = datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
+            if day < CUTOFF:
+                observations[day] = value
+        if not observations:
+            continue
+        history = [{"date":d, "close":p} for d,p in sorted(observations.items())]
+        end = history[-1]
+        fields = {"price":end["close"], "as_of":end["date"], "technicals":technicals(history)}
+        if len(history)>1:
+            fields["change_pct"] = round(100*(end["close"]/history[-2]["close"]-1),4)
+        out[symbol] = fields
+    return out
+
+def enrich_companies(rows):
+    url = "https://api.nasdaq.com/api/screener/stocks?download=true&limit=20000"
+    entries = json.loads(fetch(url))["data"]["rows"]
+    if not entries:
+        raise ValueError("Empty company classifications")
+    for item in entries:
+        symbol = item["symbol"].strip().replace("/",".").replace("^","$")
+        row = rows.get(symbol)
+        if row is None or row["kind"] != "Stock":
+            continue
+        sector = (item.get("sector") or "").strip()
+        if sector and sector.lower() != "n/a":
+            row["sector"] = sector
+        try:
+            cap = float(item.get("marketCap"))
+        except (ValueError,TypeError):
+            continue
+        if math.isfinite(cap) and cap > 0:
+            row["fundamentals"] = {"market_cap":round(cap)}
+
+def refresh():
+    rows, listing_date = read_directory()
+    path = ROOT / "data" / "nyse.json"
+    previous = {}
+    if path.exists():
+        previous = {r["symbol"]:r for r in json.loads(path.read_text(encoding="utf-8"))["tickers"]}
+    if previous and len(rows) < .85*len(previous):
+        raise ValueError("Directory shrank unexpectedly; retaining the published feed")
+    try:
+        enrich_companies(rows)
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"Company classifications unavailable: {exc}", file=sys.stderr)
+        for symbol, row in rows.items():
+            old = previous.get(symbol, {})
+            if old.get("sector"):
+                row["sector"] = old["sector"]
+    aliases = [r["provider_symbol"] for r in rows.values()]
+    batches = [aliases[i:i+20] for i in range(0,len(aliases),20)]
+    updates = {}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for batch in pool.map(prices, batches):
+            updates.update(batch)
+    if sum(r["as_of"] >= (NOW.date()-timedelta(days=5)).isoformat() for r in updates.values()) < .85*len(rows):
+        raise ValueError(f"Insufficient fresh quote coverage ({len(updates)} responses for {len(rows)} listings)")
+    for symbol,row in rows.items():
+        quote = updates.get(row["provider_symbol"],{})
+        old = previous.get(symbol,{})
+        if old.get("as_of","") > quote.get("as_of","") and old.get("name")==row["name"]:
+            quote = {k:old[k] for k in ("as_of","price","change_pct","technicals") if k in old}
+        row.update(quote)
+    snapshot = {"last_updated":NOW.isoformat(timespec="seconds"),"listing_date":listing_date,
+                "source":DIRECTORY,"count":len(rows),"tickers":list(rows.values())}
+    path.write_text(json.dumps(snapshot,separators=(",",":"),allow_nan=False)+"\n",encoding="utf-8")
+    print(f"Saved {len(rows)} listings from {listing_date}; received prices for {len(updates)}")
+
+if __name__ == "__main__":
+    refresh()

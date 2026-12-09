@@ -69,17 +69,22 @@ def quote_row(symbol, history):
 def technicals(history):
     values = [p["close"] for p in history]
     changes = [b-a for a, b in zip(values, values[1:])]
-    gain = statistics.mean(max(v, 0) for v in changes[:14])
-    loss = statistics.mean(max(-v, 0) for v in changes[:14])
+    gain = sum(max(v, 0) for v in changes[:14]) / 14
+    loss = sum(max(-v, 0) for v in changes[:14]) / 14
     for v in changes[14:]:
         gain = (13 * gain + max(v, 0)) / 14
         loss = (13 * loss + max(-v, 0)) / 14
-    sma50, sma200 = (statistics.mean(values[-n:]) for n in (50, 200))
-    returns = [math.log(b/a) for a, b in zip(values[-31:-1], values[-30:])]
-    trend = "Uptrend" if values[-1] > sma50 > sma200 else "Downtrend" if values[-1] < sma50 < sma200 else "Mixed"
+    sma50, sma200 = (statistics.mean(values[-n:]) if len(values)>=n else None for n in (50, 200))
+    recent = values[-31:]
+    returns = [math.log(b/a) for a, b in zip(recent, recent[1:])]
+    trend = None
+    if sma200 is not None:
+        trend = "Uptrend" if values[-1] > sma50 > sma200 else "Downtrend" if values[-1] < sma50 < sma200 else "Mixed"
     rsi = 100 * gain / (gain + loss) if gain + loss else 50
-    return {"sma_50": round(sma50, 4), "sma_200": round(sma200, 4), "rsi_14": round(rsi, 2),
-            "vol_30d_pct": round(statistics.stdev(returns) * math.sqrt(252) * 100, 2), "trend": trend}
+    return {"sma_50": round(sma50,4) if sma50 is not None else None,
+            "sma_200": round(sma200,4) if sma200 is not None else None,
+            "rsi_14": round(rsi,2) if len(changes)>=14 else None, "trend":trend,
+            "vol_30d_pct": round(statistics.stdev(returns)*math.sqrt(252)*100,2) if len(returns)==30 else None}
 
 class SnapshotTable(HTMLParser):
     """Read FINVIZ's labeled snapshot cells, ignoring unrelated page text."""
