@@ -36,6 +36,13 @@
 .rd-list tbody small { line-height:1.35; font-weight:400; overflow-wrap:anywhere; }
 .rd-selected { background:var(--soft); }
 .rd-list button,.rd-notice button { padding:.2rem 0; background:transparent; font:inherit; font-weight:700; color:var(--blue); border:0; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+.rd-watch { display:flex; align-items:center; flex-wrap:wrap; gap:.4rem .7rem; margin-top:.85rem; }
+.rd-watch small { color:var(--muted); flex:1 1 9rem; line-height:1.4; }
+.rd-watch button { border:1px solid var(--rd-edge); border-radius:.4rem; padding:.45rem .65rem; text-decoration:none; font-size:.875rem; }
+.rd-watch button[aria-pressed=true] { background:var(--blue); color:var(--surface,#fff); }
+.rd-list button[data-star] { min-width:2rem; min-height:2rem; padding:0; font-size:1.3rem; line-height:1; vertical-align:middle; text-decoration:none; }
+.rd-list button[data-star]:hover { background:var(--soft); border-radius:.35rem; }
+.rd-list button:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
 .rd-detail { min-width:0; scroll-margin-top:5rem; }
 .rd-detail-title { border-bottom:1px solid var(--rd-edge); padding-bottom:.85rem; }
 .rd-detail-title h2 { font-size:1.75rem; }

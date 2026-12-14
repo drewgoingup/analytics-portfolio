@@ -1,4 +1,4 @@
-/* Public market snapshots. Change both URLs when moving the data repository. */
+/* Public market snapshots. Change all three URLs when moving the data repository. */
 window.CompassResearch = (() => {
   'use strict';
   const MACRO_URL = 'https://cdn.jsdelivr.net/gh/drewgoingup/analytics-portfolio@main/data/macro.json';
@@ -148,8 +148,20 @@ window.CompassResearch = (() => {
     plot();
   }
 
+  const watchKey='compass-watchlist-v1';
+  let temporaryList;
+  function readWatchlist() {
+    if (temporaryList) return temporaryList;
+    try {
+      const items=JSON.parse(localStorage.getItem(watchKey));
+      if (Array.isArray(items)) return new Set(items.filter(s=>typeof s==='string' && s.trim()));
+    } catch { /* Storage may be disabled or contain an unreadable list. */ }
+    return new Set();
+  }
+
   function screener(root,data,known) {
     const rows = data.tickers, pageSize = 15;
+    let saved=readWatchlist();
     root.innerHTML = '<div class="rd-layout"><section class="panel rd-list"><h2>Ticker screener</h2>' +
       (data.listing_date ? '<p class="meta rd-listing-date">NYSE listings as of ' + esc(data.listing_date) + '</p>' : '') +
       '<div class="rd-filters"><label>Search<input type="search" data-search placeholder="Ticker or company"></label>' +
@@ -157,6 +169,7 @@ window.CompassResearch = (() => {
       '<label>Instrument type<select data-kind>'+ selectOptions(rows,r=>r.kind,'All types') + '</select></label>' +
       '<label>Sector<select data-sector>'+ selectOptions(rows,r=>r.sector,'All sectors') + '</select></label>' +
       '<label>Trend<select data-trend>'+ selectOptions(rows,r=>r.technicals?.trend,'All trends') + '</select></label></div>' +
+      '<div class="rd-watch"><button type="button" data-watch aria-pressed="false">Watchlist <span data-total></span></button><small role="status" data-storage></small></div>' +
       '<p class="meta" data-count aria-live="polite"></p><div class="table-wrap"><table><thead><tr><th>Instrument</th><th>Close</th><th>1 day</th></tr></thead><tbody></tbody></table></div>' +
       '<nav class="rd-pages" aria-label="Screener pages"><button type="button" data-prev>Previous</button><small data-page></small><button type="button" data-next>Next</button></nav></section>' +
       '<section class="panel rd-detail" aria-label="Ticker deep-dive" tabindex="-1"></section></div>';
@@ -164,6 +177,8 @@ window.CompassResearch = (() => {
     const search=query(root,'[data-search]'), sector=query(root,'[data-sector]'), trend=query(root,'[data-trend]');
     const venue=query(root,'[data-exchange]'), kind=query(root,'[data-kind]');
     const previous=query(root,'[data-prev]'), next=query(root,'[data-next]');
+    const watch=query(root,'[data-watch]');
+    const onlySaved=()=>watch.getAttribute('aria-pressed')==='true';
     const cache = new Map();
     let selected, page=0, visible=[], timer, controller;
 
@@ -173,7 +188,9 @@ window.CompassResearch = (() => {
       selected = row;
       if (!row) {
         window.CompassRiskCharts.disposeWithin(detail);
-        detail.innerHTML='<h2>No matching tickers</h2><p>Change the search or filters to view an instrument.</p>';
+        detail.innerHTML=onlySaved() && !saved.size
+          ? '<h2>Your watchlist is empty</h2><p>Turn off Watchlist and select the star beside a ticker to save it.</p>'
+          : '<h2>No matching tickers</h2><p>Change the search or filters to view an instrument.</p>';
         return;
       }
       const show = (extra={}) => renderTicker(detail,{...row,...extra, fundamentals:{...row.fundamentals,...extra.fundamentals}},data.benchmark,known);
@@ -215,20 +232,26 @@ window.CompassResearch = (() => {
       const slice=visible.slice(offset,offset+pageSize);
       const current=slice.includes(selected)?selected:slice[0];
       query(root,'[data-count]').textContent=fmt(visible.length)+' of '+fmt(rows.length)+' instruments';
-      body.innerHTML = slice.map(r=>'<tr'+(r===current?' class="rd-selected"':'')+'><th scope="row"><button type="button" data-symbol="'+
+      query(watch,'[data-total]').textContent='('+fmt(saved.size)+')';
+      query(root,'[data-storage]').textContent=temporaryList ? 'Storage unavailable. Changes last until reload.' : 'Star tickers to save in this browser.';
+      body.innerHTML = slice.map(r=>'<tr'+(r===current?' class="rd-selected"':'')+'><th scope="row">'+
+        '<button type="button" data-star="'+esc(r.symbol)+'" aria-label="Watch '+esc(r.symbol)+'" aria-pressed="'+saved.has(r.symbol)+
+        '" title="'+(saved.has(r.symbol)?'Remove from watchlist':'Add to watchlist')+'">'+(saved.has(r.symbol)?'★':'☆')+'</button> <button type="button" data-symbol="'+
         esc(r.symbol)+'" aria-pressed="'+(r===current)+'">'+esc(r.symbol)+'</button><small>'+esc(label(r.name))+
         '</small></th><td>'+metric(r.price,dollars)+'</td><td>'+badge(r.change_pct)+'</td></tr>').join('');
       pageNav.hidden=visible.length<=pageSize;
       previous.disabled=!page;
       next.disabled=offset+pageSize>=visible.length;
       query(root,'[data-page]').textContent='Page '+fmt(page+1)+' of '+fmt(Math.ceil(visible.length/pageSize));
-      if (selected!==current || !detail.firstChild) present(current);
+      if (!current || selected!==current || !detail.firstChild) present(current);
       if (forceFocus) detail.focus();
     }
-    function filter() {
+    function filter(keepPage=false) {
       const q=search.value.trim().toUpperCase();
       const alias=q.replaceAll('/','.');
-      visible=rows.filter(r=>(!q || r.symbol.includes(alias) || r.provider_symbol?.includes(q) || label(r.name).toUpperCase().includes(q)) &&
+      const watched=onlySaved();
+      visible=rows.filter(r=>(!watched || saved.has(r.symbol)) &&
+        (!q || r.symbol.includes(alias) || r.provider_symbol?.includes(q) || label(r.name).toUpperCase().includes(q)) &&
         (!sector.value || r.sector?.trim().toLowerCase()===sector.value.toLowerCase()) && (!trend.value || r.technicals?.trend===trend.value) &&
         (!venue.value || r.exchange===venue.value) && (!kind.value || r.kind===kind.value));
       if (q) {
@@ -236,17 +259,40 @@ window.CompassResearch = (() => {
         visible.sort((a,b)=>rank(a)-rank(b) || a.symbol.localeCompare(b.symbol));
         if (visible[0] && rank(visible[0])===0 && selected!==visible[0]) present(visible[0]);
       }
-      page=0;
+      page=keepPage ? Math.max(0,Math.min(page,Math.ceil(visible.length/pageSize)-1)) : 0;
       drawPage();
     }
+    watch.onclick=()=>{
+      saved=readWatchlist();
+      watch.setAttribute('aria-pressed',String(!onlySaved()));
+      filter();
+    };
     body.onclick=e=>{
+      const star=e.target.closest('[data-star]');
+      if (star) {
+        const index=star.closest('tr').sectionRowIndex;
+        const symbol=star.dataset.star;
+        // Merge changes from other tabs and retain symbols missing during partial feed outages.
+        saved=readWatchlist();
+        if (star.getAttribute('aria-pressed')==='true') saved.delete(symbol);
+        else saved.add(symbol);
+        try {
+          localStorage.setItem(watchKey,JSON.stringify([...saved]));
+          temporaryList=undefined;
+        } catch { temporaryList=saved; }
+        if (onlySaved()) filter(true);
+        else drawPage();
+        const stars=body.querySelectorAll('[data-star]');
+        (stars[Math.min(index,stars.length-1)] || watch).focus({preventScroll:true});
+        return;
+      }
       const b=e.target.closest('[data-symbol]');
       if (b) {const row=visible.find(r=>r.symbol===b.dataset.symbol); if(row!==selected) present(row); drawPage(true);}
     };
     previous.onclick=()=>{if(page>0){page--;drawPage();}};
     next.onclick=()=>{if((page+1)*pageSize<visible.length){page++;drawPage();}};
-    search.oninput=filter;
-    for(const control of [sector,trend,venue,kind]) control.onchange=filter;
+    search.oninput=()=>filter();
+    for(const control of [sector,trend,venue,kind]) control.onchange=()=>filter();
     filter();
   }
 
