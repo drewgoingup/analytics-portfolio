@@ -40,6 +40,10 @@
 .rd-watch small { color:var(--muted); flex:1 1 9rem; line-height:1.4; }
 .rd-watch button { border:1px solid var(--rd-edge); border-radius:.4rem; padding:.45rem .65rem; text-decoration:none; font-size:.875rem; }
 .rd-watch button[aria-pressed=true] { background:var(--blue); color:var(--surface,#fff); }
+.rd-missing small { display:block; margin:.25rem 0; line-height:1.45; }
+.rd-missing ul { margin:0; padding:0; max-height:12rem; overflow:auto; }
+.rd-missing li { display:flex; align-items:center; justify-content:space-between; gap:.5rem; overflow-wrap:anywhere; font-size:.9rem; }
+.rd-missing button { flex:none; margin:.25rem; min-height:2rem; }
 .rd-list button[data-star] { min-width:2rem; min-height:2rem; padding:0; font-size:1.3rem; line-height:1; vertical-align:middle; text-decoration:none; }
 .rd-list button[data-star]:hover { background:var(--soft); border-radius:.35rem; }
 .rd-list button:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }

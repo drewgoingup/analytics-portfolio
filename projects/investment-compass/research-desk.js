@@ -161,6 +161,7 @@ window.CompassResearch = (() => {
 
   function screener(root,data,known) {
     const rows = data.tickers, pageSize = 15;
+    const available=new Set(rows.map(row=>row.symbol));
     let saved=readWatchlist();
     root.innerHTML = '<div class="rd-layout"><section class="panel rd-list"><h2>Ticker screener</h2>' +
       (data.listing_date ? '<p class="meta rd-listing-date">NYSE listings as of ' + esc(data.listing_date) + '</p>' : '') +
@@ -170,6 +171,7 @@ window.CompassResearch = (() => {
       '<label>Sector<select data-sector>'+ selectOptions(rows,r=>r.sector,'All sectors') + '</select></label>' +
       '<label>Trend<select data-trend>'+ selectOptions(rows,r=>r.technicals?.trend,'All trends') + '</select></label></div>' +
       '<div class="rd-watch"><button type="button" data-watch aria-pressed="false">Watchlist <span data-total></span></button><small role="status" data-storage></small></div>' +
+      '<div class="rd-notice rd-missing" hidden><strong>Unavailable tickers</strong><small>These symbols are missing from the current feeds. They’ll stay saved unless you remove them.</small><ul></ul></div>' +
       '<p class="meta" data-count aria-live="polite"></p><div class="table-wrap"><table><thead><tr><th>Instrument</th><th>Close</th><th>1 day</th></tr></thead><tbody></tbody></table></div>' +
       '<nav class="rd-pages" aria-label="Screener pages"><button type="button" data-prev>Previous</button><small data-page></small><button type="button" data-next>Next</button></nav></section>' +
       '<section class="panel rd-detail" aria-label="Ticker deep-dive" tabindex="-1"></section></div>';
@@ -179,8 +181,36 @@ window.CompassResearch = (() => {
     const previous=query(root,'[data-prev]'), next=query(root,'[data-next]');
     const watch=query(root,'[data-watch]');
     const onlySaved=()=>watch.getAttribute('aria-pressed')==='true';
+    const missing=query(root,'.rd-missing');
+    const missingList=query(missing,'ul');
     const cache = new Map();
     let selected, page=0, visible=[], timer, controller;
+
+    function updateWatchlist(symbol,add) {
+      // Read again to preserve changes in other tabs and symbols missing from a partial feed.
+      saved=readWatchlist();
+      if (add) saved.add(symbol);
+      else saved.delete(symbol);
+      try {
+        localStorage.setItem(watchKey,JSON.stringify([...saved]));
+        temporaryList=undefined;
+      } catch { temporaryList=saved; }
+    }
+    function showUnavailable() {
+      // Compare with the full directory, independent of search, filters and pagination.
+      const absent=onlySaved() ? [...saved].filter(symbol=>!available.has(symbol)) : [];
+      missing.hidden=!absent.length;
+      missingList.replaceChildren(...absent.map(symbol=>{
+        const item=document.createElement('li');
+        const remove=document.createElement('button');
+        remove.type='button';
+        remove.textContent='Remove';
+        remove.setAttribute('aria-label','Remove '+symbol+' from watchlist');
+        remove.dataset.remove=symbol;
+        item.append(symbol,remove);
+        return item;
+      }));
+    }
 
     function present(row) {
       clearTimeout(timer);
@@ -188,9 +218,13 @@ window.CompassResearch = (() => {
       selected = row;
       if (!row) {
         window.CompassRiskCharts.disposeWithin(detail);
-        detail.innerHTML=onlySaved() && !saved.size
-          ? '<h2>Your watchlist is empty</h2><p>Turn off Watchlist and select the star beside a ticker to save it.</p>'
-          : '<h2>No matching tickers</h2><p>Change the search or filters to view an instrument.</p>';
+        if (onlySaved() && !saved.size) {
+          detail.innerHTML='<h2>Your watchlist is empty</h2><p>Turn off Watchlist and select the star beside a ticker to save it.</p>';
+        } else if (onlySaved() && missingList.childElementCount===saved.size) {
+          detail.innerHTML='<h2>Saved tickers unavailable</h2><p>Turn off Watchlist to browse other instruments or try again later.</p>';
+        } else {
+          detail.innerHTML='<h2>No matching tickers</h2><p>Change the search or filters to view an instrument.</p>';
+        }
         return;
       }
       const show = (extra={}) => renderTicker(detail,{...row,...extra, fundamentals:{...row.fundamentals,...extra.fundamentals}},data.benchmark,known);
@@ -265,23 +299,29 @@ window.CompassResearch = (() => {
     watch.onclick=()=>{
       saved=readWatchlist();
       watch.setAttribute('aria-pressed',String(!onlySaved()));
+      showUnavailable();
       filter();
+    };
+    missingList.onclick=e=>{
+      const button=e.target.closest('[data-remove]');
+      if (!button) return;
+      const index=[...missingList.children].indexOf(button.parentElement);
+      updateWatchlist(button.dataset.remove,false);
+      showUnavailable();
+      filter(true);
+      const buttons=missingList.querySelectorAll('button');
+      (buttons[Math.min(index,buttons.length-1)] || watch).focus({preventScroll:true});
     };
     body.onclick=e=>{
       const star=e.target.closest('[data-star]');
       if (star) {
         const index=star.closest('tr').sectionRowIndex;
         const symbol=star.dataset.star;
-        // Merge changes from other tabs and retain symbols missing during partial feed outages.
-        saved=readWatchlist();
-        if (star.getAttribute('aria-pressed')==='true') saved.delete(symbol);
-        else saved.add(symbol);
-        try {
-          localStorage.setItem(watchKey,JSON.stringify([...saved]));
-          temporaryList=undefined;
-        } catch { temporaryList=saved; }
-        if (onlySaved()) filter(true);
-        else drawPage();
+        updateWatchlist(symbol,star.getAttribute('aria-pressed')!=='true');
+        if (onlySaved()) {
+          showUnavailable();
+          filter(true);
+        } else drawPage();
         const stars=body.querySelectorAll('[data-star]');
         (stars[Math.min(index,stars.length-1)] || watch).focus({preventScroll:true});
         return;
