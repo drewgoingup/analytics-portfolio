@@ -1,6 +1,8 @@
 name: Refresh Investment Compass data
 on:
   schedule:
+    # A second opportunity before the US open if GitHub delays one schedule.
+    - cron: '23 6 * * 1-5'
     - cron: '45 11 * * *'
   workflow_dispatch:
   push:
@@ -23,11 +25,41 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - run: python3 scripts/refresh_research.py
-      - run: python3 scripts/refresh_nyse.py
-      - name: Check closing sessions before publishing
-        run: python3 scripts/validate_market_dates.py
+      - name: Check for an already published session
+        id: freshness
+        if: github.event_name == 'schedule'
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          today = datetime.now(timezone.utc).date()
+          previous = today - timedelta(days=1)
+          while previous.weekday() >= 5:
+              previous -= timedelta(days=1)
+          try:
+              macro, research, nyse = (
+                  json.loads(Path(f"data/{name}.json").read_text(encoding="utf-8"))
+                  for name in ("macro", "research", "nyse")
+              )
+              current = (
+                  all(feed["last_updated"][:10] == today.isoformat() for feed in (macro, research, nyse))
+                  and nyse["listing_date"] == today.isoformat()
+                  and research["benchmark"]["history_5y"][-1]["date"] == previous.isoformat()
+              )
+          except (OSError, ValueError, IndexError, KeyError, TypeError):
+              current = False
+          print("skip=" + str(current).lower())
+          PY
+      - name: Refresh and validate market data
+        if: steps.freshness.outputs.skip != 'true'
+        run: |
+          python3 scripts/refresh_research.py
+          python3 scripts/refresh_nyse.py
+          python3 scripts/validate_market_dates.py
       - name: Publish validated research and listing feeds
+        if: steps.freshness.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -36,6 +68,7 @@ jobs:
           git commit -m "Refresh Investment Compass market data"
           git push
       - name: Refresh the CDN copies
+        if: steps.freshness.outputs.skip != 'true'
         run: |
           for feed in macro research nyse; do
             curl --fail-with-body --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/data/${feed}.json"
