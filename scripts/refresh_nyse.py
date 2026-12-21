@@ -4,6 +4,7 @@ import io
 import json
 import math
 import re
+import subprocess
 import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -101,7 +102,7 @@ def prices(symbols):
 
 def enrich_companies(rows):
     url = "https://api.nasdaq.com/api/screener/stocks?download=true&limit=20000"
-    entries = json.loads(fetch(url))["data"]["rows"]
+    entries = (json.loads(fetch(url)).get("data") or {}).get("rows")
     if not entries:
         raise ValueError("Empty company classifications")
     for item in entries:
@@ -117,14 +118,50 @@ def enrich_companies(rows):
         except (ValueError,TypeError):
             continue
         if math.isfinite(cap) and cap > 0:
-            row["fundamentals"] = {"market_cap":round(cap)}
+            row["fundamentals"] = {"market_cap":round(cap), "cap_retrieved":NOW.date().isoformat()}
+
+def recent_snapshots(previous):
+    yield previous
+    # Bootstrap from repository history if an older refresh discarded all caps.
+    if any(r.get("fundamentals", {}).get("market_cap") for r in previous.get("tickers", [])):
+        return
+    try:
+        revs = subprocess.check_output(
+            ["git", "log", "-10", "--format=%H", "--", "data/nyse.json"], cwd=ROOT, text=True)
+        for rev in revs.splitlines()[1:]:
+            old = json.loads(subprocess.check_output(["git", "show", rev + ":data/nyse.json"], cwd=ROOT))
+            if any(r.get("fundamentals", {}).get("market_cap") for r in old["tickers"]):
+                yield old
+                return
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as exc:
+        print(f"Historical classifications unavailable: {exc}", file=sys.stderr)
+
+
+def retain_companies(rows, snapshots):
+    cutoff = (NOW.date() - timedelta(days=14)).isoformat()
+    for snapshot in snapshots:
+        stamp = snapshot.get("last_updated", "")[:10]
+        for old in snapshot.get("tickers", []):
+            row = rows.get(old["symbol"])
+            if not row or row["kind"] != "Stock" or old["kind"] != "Stock":
+                continue
+            if row["name"] != old["name"] or row["exchange"] != old["exchange"]:
+                continue
+            if old.get("sector"):
+                row.setdefault("sector", old["sector"])
+            fields = old.get("fundamentals", {})
+            cap = fields.get("market_cap")
+            retrieved = fields.get("cap_retrieved", stamp)
+            if (isinstance(cap, (float, int)) and math.isfinite(cap) and cap > 0
+                    and cutoff <= retrieved <= NOW.date().isoformat()):
+                row.setdefault("fundamentals", {"market_cap":cap, "cap_retrieved":retrieved})
+
 
 def refresh():
     rows, listing_date = read_directory()
     path = ROOT / "data" / "nyse.json"
-    previous = {}
-    if path.exists():
-        previous = {r["symbol"]:r for r in json.loads(path.read_text(encoding="utf-8"))["tickers"]}
+    prior = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    previous = {r["symbol"]:r for r in prior.get("tickers", [])}
     if previous and len(rows) < .85*len(previous):
         raise ValueError("Directory shrank unexpectedly; retaining the published feed")
     try:
@@ -139,10 +176,9 @@ def refresh():
         enrich_companies(rows)
     except (ValueError, KeyError, OSError) as exc:
         print(f"Company classifications unavailable: {exc}", file=sys.stderr)
-        for symbol, row in rows.items():
-            old = previous.get(symbol, {})
-            if old.get("sector"):
-                row["sector"] = old["sector"]
+    retain_companies(rows, recent_snapshots(prior))
+    caps = [r["fundamentals"]["cap_retrieved"] for r in rows.values() if r.get("fundamentals")]
+    print(f"Market caps: {len(caps)} available, {caps.count(NOW.date().isoformat())} retrieved today")
     aliases = [r["provider_symbol"] for r in rows.values()]
     batches = [aliases[i:i+20] for i in range(0,len(aliases),20)]
     updates = {}
