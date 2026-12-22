@@ -104,6 +104,71 @@ window.CompassResearch = (() => {
     return points.filter(p => p.date >= cutoff);
   }
 
+  function multipleScenarios(data) {
+    const points=data.history;
+    const day=86400000;
+    const stamp=Date.parse(data.retrieved);
+    if (!positive(data.eps) || !positive(data.pe) || !Array.isArray(points) ||
+        !Number.isFinite(stamp) || points.length<4 || points.length>5) return '';
+    for (const [i,p] of points.entries()) {
+      const time=Date.parse(p.date);
+      if (!positive(p.pe) || !Number.isFinite(time) || time>=stamp) return '';
+      const gap=i ? (time-Date.parse(points[i-1].date))/day : 90;
+      if (gap<60 || gap>120) return '';
+    }
+    if (stamp-Date.parse(points.at(-1).date)>185*day) return '';
+    const sorted=points.map(p=>p.pe).sort((a,b)=>a-b);
+    const values=[.25,.5,.75].map(q=>{
+      const i=(sorted.length-1)*q, lo=Math.floor(i);
+      return sorted[lo]+(sorted[Math.ceil(i)]-sorted[lo])*(i-lo);
+    });
+    const labels=['25th percentile','Median','75th percentile'];
+    const multiple=n=>metric(n,decimal,'×');
+    const prices=values.map((n,i)=>'<div><dt>'+labels[i]+'</dt><dd>'+metric(n*data.eps,dollars)+
+      '<small>'+multiple(n)+'</small></dd></div>').join('');
+    const quarters=points.map(p=>'<li><time>'+esc(p.date)+'</time><strong>'+multiple(p.pe)+'</strong></li>').join('');
+    const context=data.pe<values[0]?'All three prices would require a higher P/E at unchanged earnings.':
+      data.pe>values[2]?'All three prices would require a lower P/E at unchanged earnings.':
+      'The latest P/E falls within the middle half of this sample.';
+    return '<p>These scenarios apply P/E ratios from the last '+points.length+' quarters to trailing earnings of <strong>'+metric(data.eps,dollars)+'</strong> per share.</p>'+
+      '<dl class="rd-scenarios">'+prices+'</dl>'+
+      '<p>Trailing P/E retrieved '+esc(data.retrieved)+' · <strong>'+multiple(data.pe)+'</strong><br>'+context+'</p>'+
+      '<details><summary>Quarter-end P/E and calculation</summary><ul>'+quarters+'</ul>'+
+      '<p>Yahoo Finance supplies the '+points.length+' quarter-end ratios. FINVIZ supplies the latest P/E and trailing EPS, retrieved '+esc(data.retrieved)+
+      '. This snapshot can differ from the chart close. Each price multiplies EPS by a percentile of the sorted ratios, interpolating between adjacent values.</p></details>'+
+      '<small>This short history can miss changes in growth or risk. The range illustrates sensitivity to P/E and does not forecast returns.</small>';
+  }
+
+  function setupScenarios(panel,symbol) {
+    const output=query(panel,'[data-scenarios]');
+    let loaded=false, loading=false;
+    async function loadScenarios() {
+      if (loaded || loading || !panel.open) return;
+      loading=true;
+      output.textContent='Loading quarter-end multiples…';
+      try {
+        const response=await fetch('/api/research/detail?view=valuation&symbol='+encodeURIComponent(symbol),
+          {signal:AbortSignal.timeout(14000)});
+        if (!response.ok) throw Error();
+        const data=await response.json();
+        if (!panel.isConnected) return;
+        if (data.symbol!==symbol) throw Error();
+        const html=multipleScenarios(data);
+        if (html) {
+          output.innerHTML=html;
+          loaded=true;
+        } else {
+          output.textContent='No range available. This calculation requires positive trailing earnings and P/E plus four or five consecutive recent quarters of positive P/E.';
+        }
+      } catch {
+        if (!panel.isConnected) return;
+        output.innerHTML='<span class="rd-notice">Historical multiples unavailable. <button type="button">Retry valuation</button></span>';
+        query(output,'button').onclick=loadScenarios;
+      } finally {loading=false;}
+    }
+    panel.ontoggle=loadScenarios;
+  }
+
   function renderTicker(host, row, benchmark, known) {
     window.CompassRiskCharts.disposeWithin(host);
     const f = row.fundamentals || {}, t = row.technicals || {};
@@ -122,9 +187,13 @@ window.CompassResearch = (() => {
         ['Free cash flow · TTM',metric(f.fcf,compact)]
       ]) + (f.cap_retrieved?'<p class="meta">Market cap retrieved ' + esc(f.cap_retrieved) + '</p>':'') +
       (f.fcf_period_end?'<p class="meta">Cash flow period ended ' + esc(f.fcf_period_end) + '</p>':'') +
+      (row.kind!=='ETF' && positive(f.pe_trailing) ?
+        '<details class="rd-history-pe"><summary>Historical P/E &amp; price scenarios</summary><div data-scenarios aria-live="polite"></div></details>':'') +
       '<h3>Technical signals</h3>' + metrics([['SMA 50',metric(t.sma_50,dollars)],['SMA 200',metric(t.sma_200,dollars)],
         ['RSI 14',metric(t.rsi_14)],['30-day volatility',growth(t.vol_30d_pct)],['Trend','<span class="badge gray">' + esc(label(t.trend)) + '</span>']]) +
       (known.has(row.symbol)?'<a class="rd-notes" href="#asset/' + encodeURIComponent(row.symbol) + '">Read dated research notes</a>':'');
+    const panel=query(host,'.rd-history-pe');
+    if (panel) setupScenarios(panel,row.provider_symbol || row.symbol);
     let range = '6M';
     const overlay = query(host,'[data-spy]');
     function plot() {

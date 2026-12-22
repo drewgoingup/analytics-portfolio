@@ -69,6 +69,19 @@
 .rd-metrics>div { border-top:1px solid var(--rd-edge); padding:.55rem 0; }
 .rd-metrics dt { color:var(--muted); font-size:.86rem; }
 .rd-metrics dd { margin:0; font-size:1.04rem; font-weight:650; }
+.rd-history-pe { margin-top:.85rem; border-block:1px solid var(--rd-edge); padding:.7rem 0; font-size:.9rem; line-height:1.5; }
+.rd-history-pe summary { font-weight:650; color:var(--blue); cursor:pointer; }
+.rd-history-pe [data-scenarios] { margin-top:.55rem; }
+.rd-history-pe p,.rd-history-pe ul { margin:.6rem 0; }
+.rd-history-pe ul { padding:0; }
+.rd-history-pe li { display:flex; justify-content:space-between; border-bottom:1px solid var(--rd-edge); padding:.2rem; }
+.rd-history-pe details { margin-bottom:.65rem; }
+.rd-history-pe .rd-notice { display:block; }
+.rd-scenarios { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:.7rem 0; background:var(--soft); border-radius:.45rem; }
+.rd-scenarios div { display:flex; flex-direction:column; justify-content:space-between; text-align:center; padding:.6rem .2rem; overflow-wrap:anywhere; }
+.rd-scenarios dt { color:var(--muted); font-size:.8rem; }
+.rd-scenarios dd { font-size:1rem; font-weight:700; margin:.2rem 0 0; }
+.rd-scenarios dd small { font-weight:500; }
 .rd-notes { display:inline-block; margin-top:.9rem; }
 .rd-methods { margin:1rem 0; }
 .rd-methods p { max-width:86ch; }

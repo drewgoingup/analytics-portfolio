@@ -9,7 +9,7 @@ type Fundamentals = Record<string, number | string>;
 
 async function companyMetrics(symbol: string): Promise<Fundamentals> {
   const fields: Record<string,string> = {'P/E':'pe_trailing','Forward P/E':'pe_forward','EV/EBITDA':'ev_ebitda',
-    'Sales Y/Y TTM':'rev_growth','EPS Y/Y TTM':'eps_growth','Market Cap':'market_cap'};
+    'Sales Y/Y TTM':'rev_growth','EPS Y/Y TTM':'eps_growth','Market Cap':'market_cap','EPS (ttm)':'eps_ttm'};
   const values: Fundamentals = {};
   const html = await (await sourceFetch('https://finviz.com/quote.ashx?t=' + symbol, 5500)).text();
   if (!html.includes('"ticker":"' + symbol + '"')) return values;
@@ -41,10 +41,40 @@ async function freeCashFlow(symbol: string): Promise<Fundamentals> {
   return last ? {fcf:last.reportedValue.raw,fcf_period_end:last.asOfDate} : {};
 }
 
+// Keep historical requests separate from chart loads and multi-stock screening.
+async function valuation(symbol: string) {
+  const end = Math.floor(Date.now()/1000);
+  const url = 'https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/' + symbol +
+    '?symbol=' + symbol + '&type=quarterlyPeRatio&period1=' + (end-2*366*86400) + '&period2=' + end;
+  const [payload, snapshot] = await Promise.all([
+    sourceFetch(url,9000).then(r=>r.json()) as Promise<any>, companyMetrics(symbol)
+  ]);
+  const series = payload?.timeseries?.result?.find((s:any) =>
+    s.meta?.symbol?.[0] === symbol && Array.isArray(s.quarterlyPeRatio));
+  const retrieved = new Date().toISOString().slice(0,10);
+  const quarters = new Map<string,number>();
+  for (const point of series?.quarterlyPeRatio || []) {
+    const date = point?.asOfDate, pe = point?.reportedValue?.raw;
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date >= retrieved) continue;
+    if (!Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date) continue;
+    // A conflicting duplicate or a loss quarter must not silently raise the range.
+    const valid = Number.isFinite(pe) && pe > 0 && (!quarters.has(date) || quarters.get(date)===pe);
+    quarters.set(date,valid ? pe : 0);
+  }
+  const history = [...quarters].sort(([a],[b])=>a.localeCompare(b)).slice(-5).map(([date,pe])=>({date,pe}));
+  return Response.json({symbol,retrieved,history,eps:snapshot.eps_ttm,pe:snapshot.pe_trailing},
+    {headers:{'Cache-Control':'private, max-age=900'}});
+}
+
 export async function researchDetail(request: Request) {
   if (request.method !== 'GET') return new Response(null,{status:405,headers:{Allow:'GET'}});
-  const symbol = new URL(request.url).searchParams.get('symbol') || '';
+  const params = new URL(request.url).searchParams;
+  const symbol = params.get('symbol') || '';
   if (!/^[A-Z][A-Z0-9]{0,9}(?:-[A-Z0-9]{1,5})?$/.test(symbol)) return new Response(null,{status:400});
+  if (params.get('view')==='valuation') {
+    try { return await valuation(symbol); }
+    catch { return Response.json({error:'Valuation data unavailable.'},{status:503}); }
+  }
   try {
     const endpoint = 'https://query1.finance.yahoo.com/v8/finance/chart/' + symbol + '?range=5y&interval=1d';
     const payload: any = await (await sourceFetch(endpoint,9000)).json();
