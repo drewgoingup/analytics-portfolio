@@ -81,11 +81,62 @@ def session_prints():
     return prints
 
 
-def prices(symbols, prints=None):
-    url = "https://query1.finance.yahoo.com/v8/finance/spark?" + urlencode({
-        "symbols": ",".join(symbols), "range":"1y", "interval":"1d", "indicators":"close"})
+def listing_print(symbol, chart):
+    """Validate the separate regular-session quote for an empty final daily bar."""
+    meta = chart.get("meta") or {}
+    session = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+    start, end = session.get("start"), session.get("end")
+    trade, price = meta.get("regularMarketTime"), meta.get("regularMarketPrice")
+    volume = meta.get("regularMarketVolume")
+    low, high = meta.get("regularMarketDayLow"), meta.get("regularMarketDayHigh")
+    timestamps = chart.get("timestamp") or []
+    if (meta.get("symbol") != symbol or meta.get("currency") != "USD" or not timestamps
+            or not all(isinstance(v, int) for v in (start, end, trade, timestamps[-1]))
+            or not start <= timestamps[-1] <= end or end >= NOW.timestamp()
+            or not all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0
+                       for v in (volume, low, price, high)) or not low <= price <= high):
+        return None
+    # A thinly traded stock can finish early, and some closing prints are
+    # reported seconds late. Never use fulldayPrice or a post-market field.
+    if not start <= trade <= end + 120:
+        return None
+    day = datetime.fromtimestamp(end, timezone.utc).date().isoformat()
+    if day >= CUTOFF or datetime.fromtimestamp(timestamps[-1], timezone.utc).date().isoformat() != day:
+        return None
+    return price
+
+
+def price_batch(symbols):
+    params = {"symbols": ",".join(symbols), "range":"1y", "interval":"1d", "indicators":"close"}
+    url = "https://query1.finance.yahoo.com/v7/finance/spark?" + urlencode({
+        **params, "includeTimestamps":"true", "includePrePost":"false"})
     try:
-        body = json.loads(fetch(url))
+        items = json.loads(fetch(url))["spark"]["result"]
+        batch = {}
+        for item in items or []:
+            symbol = item["symbol"]
+            if not item.get("response") or symbol not in symbols:
+                continue
+            chart = item["response"][0]
+            if chart["meta"]["symbol"] != symbol:
+                continue
+            stamps = chart.get("timestamp") or []
+            closes = chart["indicators"]["quote"][0].get("close") or []
+            if not stamps or len(stamps) != len(closes):
+                continue
+            fallback = listing_print(symbol, chart) if closes[-1] is None else None
+            batch[symbol] = {"symbol":symbol, "timestamp":stamps, "close":closes, "fallback":fallback}
+        if batch:
+            return batch
+    except (KeyError, IndexError, TypeError, ValueError, OSError) as exc:
+        print(f"Regular-session quotes unavailable: {exc}", file=sys.stderr)
+    # Preserve the existing daily-close path during a detailed-feed outage.
+    return json.loads(fetch("https://query1.finance.yahoo.com/v8/finance/spark?" + urlencode(params)))
+
+
+def prices(symbols, prints=None):
+    try:
+        body = price_batch(symbols)
     except (ValueError, OSError) as exc:
         print(f"Quote batch unavailable: {exc}", file=sys.stderr)
         return {}
@@ -99,8 +150,8 @@ def prices(symbols, prints=None):
         fallback_day = None
         for ts, value in pairs:
             day = datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
-            if value is None and prints:
-                value = prints.get((symbol, day))
+            if value is None and ts == entry["timestamp"][-1]:
+                value = (prints or {}).get((symbol, day), entry.get("fallback"))
                 if value is not None:
                     fallback_day = day
             if value is None or not math.isfinite(value) or value <= 0:

@@ -74,10 +74,10 @@ class SessionCloseTests(unittest.TestCase):
         self.chart["timestamp"] = [self.start-86400]
         self.assertIsNone(session_end_price("XYZ", self.chart))
 
-    @patch("refresh_nyse.fetch")
+    @patch("refresh_nyse.price_batch")
     def test_matching_listing_only(self, fetch):
         row = dict(symbol="XYZ", timestamp=[self.start-86400, self.start], close=[10, None])
-        fetch.return_value = json.dumps({"XYZ":row})
+        fetch.return_value = {"XYZ":row}
         for key in [("ABC",self.date), ("XYZ","2000-01-01")]:
             self.assertEqual(prices(["XYZ"], {key:12.34})["XYZ"]["price"], 10)
         confirmed = {("XYZ",self.date):12.34}
@@ -85,8 +85,43 @@ class SessionCloseTests(unittest.TestCase):
         self.assertEqual(result["close_source"], "regularMarketPrice")
         self.assertEqual(result["change_pct"], 23.4)
         row["close"][-1] = 12
-        fetch.return_value = json.dumps({"XYZ":row})
+        fetch.return_value = {"XYZ":row}
         self.assertEqual(prices(["XYZ"], confirmed)["XYZ"]["price"], 12)
+
+    @patch("refresh_nyse.fetch")
+    def test_listing_fallback(self, fetch):
+        self.meta.update(regularMarketDayLow=11, regularMarketDayHigh=13,
+                         regularMarketVolume=1000, fulldayPrice=99)
+        def result(**changes):
+            chart = dict(self.chart, meta={**self.meta, **changes})
+            item = {"symbol":"XYZ", "response":[chart]}
+            fetch.return_value = json.dumps({"spark":{"result":[item]}})
+            return prices(["XYZ"])
+        for trade in (self.start + 120, self.end, self.end + 2):
+            row = result(regularMarketTime=trade)["XYZ"]
+            self.assertEqual(row["price"], 12.34)
+            self.assertEqual(row["as_of"], self.date)
+            self.assertEqual(row["close_source"], "regularMarketPrice")
+        for changes in (dict(regularMarketPrice=14), dict(regularMarketPrice=10),
+                        dict(regularMarketVolume=0), dict(currency="EUR"),
+                        dict(regularMarketTime=self.end+121), dict(regularMarketTime=self.start-1)):
+            self.assertEqual(result(**changes), {})
+        with patch("refresh_nyse.CUTOFF", self.date):
+            self.assertEqual(result(), {})
+        self.chart["timestamp"] = [self.start - 86400]
+        self.assertEqual(result(), {})
+        self.chart["timestamp"] = [self.start]
+        self.bar["close"] = [12.33]
+        row = result()["XYZ"]
+        self.assertEqual(row["price"], 12.33)
+        self.assertNotIn("close_source", row)
+
+    @patch("refresh_nyse.fetch")
+    def test_daily_feed_on_detailed_outage(self, fetch):
+        row = dict(symbol="XYZ", timestamp=[self.start], close=[11])
+        fetch.side_effect = [OSError("timeout"), json.dumps({"XYZ":row})]
+        self.assertEqual(prices(["XYZ"])["XYZ"]["price"], 11)
+        self.assertIn("/v8/finance/spark", fetch.call_args.args[0])
 
 
 if __name__ == "__main__":
