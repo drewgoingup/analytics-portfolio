@@ -69,7 +69,19 @@ def identify_funds(rows):
         if row:
             row["kind"] = "ETF"
 
-def prices(symbols):
+def session_prints():
+    """Share validated end prints with the listing feed for overlapping symbols."""
+    prints = {}
+    for name, field in (("macro", "sectors"), ("research", "tickers")):
+        path = ROOT / "data" / (name + ".json")
+        if path.exists():
+            for row in json.loads(path.read_text(encoding="utf-8"))[field]:
+                if row.get("close_source") == "regularMarketPrice":
+                    prints[(row["symbol"], row["as_of"])] = row["price"]
+    return prints
+
+
+def prices(symbols, prints=None):
     url = "https://query1.finance.yahoo.com/v8/finance/spark?" + urlencode({
         "symbols": ",".join(symbols), "range":"1y", "interval":"1d", "indicators":"close"})
     try:
@@ -84,10 +96,15 @@ def prices(symbols):
             continue
         pairs = zip(entry.get("timestamp") or [], entry.get("close") or [])
         observations = {}
+        fallback_day = None
         for ts, value in pairs:
+            day = datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
+            if value is None and prints:
+                value = prints.get((symbol, day))
+                if value is not None:
+                    fallback_day = day
             if value is None or not math.isfinite(value) or value <= 0:
                 continue
-            day = datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
             if day < CUTOFF:
                 observations[day] = value
         if not observations:
@@ -95,6 +112,8 @@ def prices(symbols):
         history = [{"date":d, "close":p} for d,p in sorted(observations.items())]
         end = history[-1]
         fields = {"price":end["close"], "as_of":end["date"], "technicals":technicals(history)}
+        if fallback_day == end["date"]:
+            fields["close_source"] = "regularMarketPrice"
         if len(history)>1:
             fields["change_pct"] = round(100*(end["close"]/history[-2]["close"]-1),4)
         out[symbol] = fields
@@ -102,7 +121,7 @@ def prices(symbols):
 
 def enrich_companies(rows):
     url = "https://api.nasdaq.com/api/screener/stocks?download=true&limit=20000"
-    entries = (json.loads(fetch(url)).get("data") or {}).get("rows")
+    entries = (json.loads(fetch(url, accept="application/json")).get("data") or {}).get("rows")
     if not entries:
         raise ValueError("Empty company classifications")
     for item in entries:
@@ -182,8 +201,9 @@ def refresh():
     aliases = [r["provider_symbol"] for r in rows.values()]
     batches = [aliases[i:i+20] for i in range(0,len(aliases),20)]
     updates = {}
+    prints = session_prints()
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for batch in pool.map(prices, batches):
+        for batch in pool.map(lambda batch: prices(batch, prints), batches):
             updates.update(batch)
     if sum(r["as_of"] >= (NOW.date()-timedelta(days=5)).isoformat() for r in updates.values()) < .85*len(rows):
         raise ValueError(f"Insufficient fresh quote coverage ({len(updates)} responses for {len(rows)} listings)")
@@ -191,7 +211,7 @@ def refresh():
         quote = updates.get(row["provider_symbol"],{})
         old = previous.get(symbol,{})
         if old.get("as_of","") > quote.get("as_of","") and old.get("name")==row["name"]:
-            quote = {k:old[k] for k in ("as_of","price","change_pct","technicals") if k in old}
+            quote = {k:old[k] for k in ("as_of","price","change_pct","technicals","close_source") if k in old}
         row.update(quote)
     snapshot = {"last_updated":NOW.isoformat(timespec="seconds"),"listing_date":listing_date,
                 "source":DIRECTORY,"count":len(rows),"tickers":list(rows.values())}
