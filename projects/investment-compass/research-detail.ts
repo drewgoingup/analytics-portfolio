@@ -62,7 +62,9 @@ async function valuation(symbol: string) {
     quarters.set(date,valid ? pe : 0);
   }
   const history = [...quarters].sort(([a],[b])=>a.localeCompare(b)).slice(-5).map(([date,pe])=>({date,pe}));
-  return Response.json({symbol,retrieved,history,eps:snapshot.eps_ttm,pe:snapshot.pe_trailing},
+  // Keep the earnings, multiple and growth evidence on the same FINVIZ snapshot.
+  return Response.json({symbol,retrieved,history,eps:snapshot.eps_ttm,pe:snapshot.pe_trailing,
+    rev_growth:snapshot.rev_growth,eps_growth:snapshot.eps_growth},
     {headers:{'Cache-Control':'private, max-age=900'}});
 }
 

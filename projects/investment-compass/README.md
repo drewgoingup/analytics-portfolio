@@ -1,6 +1,6 @@
 # Investment Compass
 
-**Independent investment research project by Drew Jackson.** This standalone edition contains the ticker screener from the private Investment Compass dashboard. It reads the public daily market feeds in this repository.
+**Independent investment research project by Drew Jackson.** This standalone edition contains the ticker screener from the [Investment Compass dashboard](https://investment-compass.drewjackson44.chatgpt.site/#research). It reads the public daily market feeds in this repository.
 
 ## Run locally
 
@@ -15,5 +15,13 @@ Open [the local screener](http://127.0.0.1:8287). It needs an internet connectio
 ## Explore the data
 
 Search for a ticker such as BRK.B, choose an exchange or instrument type, and open its price chart. Toggle Compare SPY to see cumulative price returns from the first shared close. The detail panel includes moving averages, RSI, realized volatility and available company fundamentals.
+
+## Test an earnings assumption
+
+For a stock with positive trailing earnings and four or five recent consecutive quarterly P/E ratios, open **Historical P/E · Bull and bear cases**. Change the earnings per share (EPS) assumption to see how the three prices respond. The reference price stays fixed at the trailing EPS times the trailing P/E from a single FINVIZ snapshot. It can differ from the last market close.
+
+The bull and bear cases use the 75th and 25th percentiles of the stock’s recent P/E ratios. Divide the reference price by either multiple to find the EPS needed to match it. Both scenarios can land on the same side of the reference price. The cases use available sales and EPS growth to describe what could change. This short history cannot predict returns.
+
+## Data sources
 
 The [listing refresh](../../scripts/refresh_nyse.py) builds the NYSE universe and daily signals. The [research refresh](../../scripts/refresh_research.py) supplies benchmark history, macro indicators and the original research tickers. The [scheduled GitHub workflow](../../.github/workflows/refresh-research.yml) publishes [the JSON snapshots](../../data/). Quote dates and available history vary by security.

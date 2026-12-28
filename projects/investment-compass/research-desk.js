@@ -104,6 +104,58 @@ window.CompassResearch = (() => {
     return points.filter(p => p.date >= cutoff);
   }
 
+  function earningsCases(data, low, high, reference) {
+    const sales=data.rev_growth, earnings=data.eps_growth;
+    const evidence=[];
+    if (Number.isFinite(sales)) evidence.push('Revenue '+signed(sales));
+    if (Number.isFinite(earnings)) evidence.push('EPS '+signed(earnings));
+    let bull='If earnings grow, the stock could rise even without a higher P/E.';
+    let bear='If earnings shrink, a lower P/E could deepen the decline.';
+    if (Number.isFinite(sales) && Number.isFinite(earnings)) {
+      if (sales>0 && earnings>0) {
+        bull='If sales keep growing and margins hold, earnings per share could rise further.';
+        bear=earnings>sales
+          ? 'EPS outpaced sales. Rising costs or slower buybacks could narrow that gap.'
+          : 'EPS grew no faster than sales. Rising costs could absorb future sales gains.';
+      } else if (sales>0) {
+        bull='Sales rose. Better margins could turn that growth into higher earnings per share.';
+        bear='Higher sales failed to lift EPS. Continued pressure on margins could keep earnings weak.';
+      } else if (earnings>0) {
+        bull='EPS grew without higher sales. A recovery in demand could add to those gains.';
+        bear='Sales did not grow. Gains in EPS could stall if cost savings or buybacks slow.';
+      } else {
+        bull='A sales recovery could lift EPS if costs grow more slowly than revenue.';
+        bear='Neither sales nor EPS grew. Continued weak demand could weigh on both earnings and the P/E.';
+      }
+    }
+    // Both multiples can be on the same side of the latest P/E. Solve for
+    // earnings at the reference price instead of assuming a direction of return.
+    function thesis(isBull, multiple, reasoning) {
+      const threshold=reference/multiple;
+      const change=100*(data.pe/multiple-1);
+      const comparison=Math.abs(change)<.005 ? 'About equal to trailing EPS' :
+        metric(Math.abs(change),decimal,'%')+(change>0?' above':' below')+' trailing EPS';
+      const amount=threshold<.01?'less than $0.01':metric(threshold,dollars);
+      return '<section class="rd-case"><h4>'+(isBull?'Bull case':'Bear case')+
+        ' · '+metric(multiple,decimal,'×')+' P/E</h4><p>'+reasoning+'</p>'+
+        '<strong>Break-even EPS · '+amount+'</strong><small>'+comparison+'</small></section>';
+    }
+    return (evidence.length?'<p class="rd-growth">Year over year · '+evidence.join(' · ')+'</p>':'')+
+      '<div class="rd-cases">'+thesis(true,high,bull)+thesis(false,low,bear)+'</div>'+
+      '<p>At each P/E, break-even EPS is what the company would need to earn per share to match '+metric(reference,dollars)+'.</p>';
+  }
+
+  function describeScenario(eps, prices, reference) {
+    // Compare displayed cents so a rounded tie never reads as a gain or loss.
+    const distinct=prices.filter(n=>dollars.format(n)!==dollars.format(reference));
+    const above=distinct.filter(n=>n>reference).length;
+    const below=distinct.length-above;
+    const result=above===3?'all three prices are above':below===3?'all three prices are below':
+      above && below?'the range spans both sides of':above?'the range starts at':
+      below?'the range ends at':'all three prices match';
+    return 'At '+metric(eps,dollars)+' EPS, '+result+' the '+metric(reference,dollars)+' reference.';
+  }
+
   function multipleScenarios(data) {
     const points=data.history;
     const day=86400000;
@@ -122,21 +174,28 @@ window.CompassResearch = (() => {
       const i=(sorted.length-1)*q, lo=Math.floor(i);
       return sorted[lo]+(sorted[Math.ceil(i)]-sorted[lo])*(i-lo);
     });
+    const reference=data.pe*data.eps;
+    if (!positive(reference) || !values.every(n=>positive(n*data.eps*1.2) && positive(reference/n) &&
+        Number.isFinite(100*(data.pe/n-1)))) return '';
     const labels=['25th percentile','Median','75th percentile'];
     const multiple=n=>metric(n,decimal,'×');
-    const prices=values.map((n,i)=>'<div><dt>'+labels[i]+'</dt><dd>'+metric(n*data.eps,dollars)+
+    const prices=values.map((n,i)=>'<div><dt>'+labels[i]+'</dt><dd><span data-price-pe="'+n+'">'+metric(n*data.eps,dollars)+'</span>'+
       '<small>'+multiple(n)+'</small></dd></div>').join('');
     const quarters=points.map(p=>'<li><time>'+esc(p.date)+'</time><strong>'+multiple(p.pe)+'</strong></li>').join('');
-    const context=data.pe<values[0]?'All three prices would require a higher P/E at unchanged earnings.':
-      data.pe>values[2]?'All three prices would require a lower P/E at unchanged earnings.':
-      'The latest P/E falls within the middle half of this sample.';
-    return '<p>These scenarios apply P/E ratios from the last '+points.length+' quarters to trailing earnings of <strong>'+metric(data.eps,dollars)+'</strong> per share.</p>'+
+    return '<p>Trailing EPS of <strong>'+metric(data.eps,dollars)+'</strong> at <strong>'+multiple(data.pe)+
+      ' P/E</strong> implies a reference price of <strong>'+metric(reference,dollars)+'</strong>. This may differ from the last close.</p>'+
+      '<small>FINVIZ snapshot · '+esc(data.retrieved)+' · '+points.length+' quarters of P/E history</small>'+
+      '<label class="rd-stress">Assumed change in EPS<span><select data-eps-change>'+
+        '<option value="-20">−20%</option><option value="-10">−10%</option><option value="0" selected>Unchanged</option>'+
+        '<option value="10">+10%</option><option value="20">+20%</option></select></span></label>'+
       '<dl class="rd-scenarios">'+prices+'</dl>'+
-      '<p>Trailing P/E retrieved '+esc(data.retrieved)+' · <strong>'+multiple(data.pe)+'</strong><br>'+context+'</p>'+
+      '<p data-assumption>'+describeScenario(data.eps,values.map(n=>n*data.eps),reference)+'</p>'+
+      earningsCases(data,values[0],values[2],reference)+
       '<details><summary>Quarter-end P/E and calculation</summary><ul>'+quarters+'</ul>'+
       '<p>Yahoo Finance supplies the '+points.length+' quarter-end ratios. FINVIZ supplies the latest P/E and trailing EPS, retrieved '+esc(data.retrieved)+
-      '. This snapshot can differ from the chart close. Each price multiplies EPS by a percentile of the sorted ratios, interpolating between adjacent values.</p></details>'+
-      '<small>This short history can miss changes in growth or risk. The range illustrates sensitivity to P/E and does not forecast returns.</small>';
+      ', plus available year-over-year changes in trailing revenue and EPS. Each scenario multiplies the assumed EPS by a percentile of the sorted ratios, interpolating between adjacent values.</p>'+
+      '<p>The bull case uses the 75th percentile and the bear case uses the 25th. Dividing the reference price by each P/E gives the EPS needed to match that price. These thresholds stay fixed when you change the assumption. Calculations use unrounded inputs.</p></details>'+
+      '<small>This short history cannot predict returns. Growth expectations and risk can change the P/E investors will pay.</small>';
   }
 
   function setupScenarios(panel,symbol) {
@@ -156,6 +215,17 @@ window.CompassResearch = (() => {
         const html=multipleScenarios(data);
         if (html) {
           output.innerHTML=html;
+          const assumption=query(output,'[data-eps-change]');
+          assumption.onchange=()=>{
+            const change=Number(assumption.value);
+            const eps=data.eps*(1+change/100);
+            const prices=Array.from(output.querySelectorAll('[data-price-pe]'),price=>{
+              const value=eps*Number(price.dataset.pricePe);
+              price.textContent=metric(value,dollars);
+              return value;
+            });
+            query(output,'[data-assumption]').textContent=describeScenario(eps,prices,data.eps*data.pe);
+          };
           loaded=true;
         } else {
           output.textContent='No range available. This calculation requires positive trailing earnings and P/E plus four or five consecutive recent quarters of positive P/E.';
@@ -188,7 +258,7 @@ window.CompassResearch = (() => {
       ]) + (f.cap_retrieved?'<p class="meta">Market cap retrieved ' + esc(f.cap_retrieved) + '</p>':'') +
       (f.fcf_period_end?'<p class="meta">Cash flow period ended ' + esc(f.fcf_period_end) + '</p>':'') +
       (row.kind!=='ETF' && positive(f.pe_trailing) ?
-        '<details class="rd-history-pe"><summary>Historical P/E &amp; price scenarios</summary><div data-scenarios aria-live="polite"></div></details>':'') +
+        '<details class="rd-history-pe"><summary>Historical P/E · Bull and bear cases</summary><div data-scenarios aria-live="polite"></div></details>':'') +
       '<h3>Technical signals</h3>' + metrics([['SMA 50',metric(t.sma_50,dollars)],['SMA 200',metric(t.sma_200,dollars)],
         ['RSI 14',metric(t.rsi_14)],['30-day volatility',growth(t.vol_30d_pct)],['Trend','<span class="badge gray">' + esc(label(t.trend)) + '</span>']]) +
       (known.has(row.symbol)?'<a class="rd-notes" href="#asset/' + encodeURIComponent(row.symbol) + '">Read dated research notes</a>':'');
