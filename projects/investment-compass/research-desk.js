@@ -239,14 +239,57 @@ window.CompassResearch = (() => {
     panel.ontoggle=loadScenarios;
   }
 
-  function renderTicker(host, row, benchmark, known) {
+  // Compare actual observations across the loaded feeds, independent of the
+  // directory date, refresh timestamp and current search or watchlist.
+  function closeCoverage(rows, benchmark) {
+    const today=new Date().toISOString().slice(0,10);
+    const validDay=d=>typeof d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && d<=today &&
+      Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+    const dates=new Map();
+    let latest='';
+    for (const row of rows) {
+      if (!positive(row.price) || !validDay(row.as_of)) continue;
+      dates.set(row.symbol,row.as_of);
+      if (row.as_of>latest) latest=row.as_of;
+    }
+    const history=Array.isArray(benchmark?.history_5y) ? benchmark.history_5y : [];
+    const days=new Set(history.filter(p=>positive(p?.close) && validDay(p.date)).map(p=>p.date));
+    const sessions=new Map([...days].sort().map((d,i)=>[d,i]));
+    return {
+      latest,
+      forRow(row) {
+        const date=dates.get(row.symbol);
+        const group=!date?'missing':date===latest?'latest':'earlier';
+        const gap=group==='earlier' && sessions.has(date) && sessions.has(latest)
+          ? sessions.get(latest)-sessions.get(date) : null;
+        return {date,group,gap};
+      }
+    };
+  }
+
+  function closeNote(row,coverage) {
+    const {group,gap}=coverage.forRow(row);
+    const notes=[];
+    if (group==='missing') {
+      notes.push(positive(row.price)?'This price has no verified close date.':'The screener has no close for this instrument yet.');
+    } else if (group==='earlier') {
+      notes.push(gap===null ? 'The latest close in the screener is '+coverage.latest+'.' :
+        'SPY recorded '+gap+' later '+(gap===1?'close':'closes')+' through '+coverage.latest+'.');
+      if (Number.isFinite(row.change_pct)) notes.push('Change uses the previous available close for this instrument.');
+    }
+    if (row.close_source==='regularMarketPrice') notes.push('The daily close was missing, so the feed used a verified regular-session price.');
+    return notes.length?'<p class="rd-quote-note">'+notes.join(' ')+'</p>':'';
+  }
+
+  function renderTicker(host, row, benchmark, known, coverage) {
     window.CompassRiskCharts.disposeWithin(host);
     const f = row.fundamentals || {}, t = row.technicals || {};
     const multiple = n => metric(n, decimal, '×');
     const growth = n => metric(n, decimal, '%');
     host.innerHTML = '<div class="rd-detail-title"><div><h2>' + esc(row.symbol) + '</h2><div>' + esc(label(row.name)) +
       '</div><small>'+esc([row.exchange,row.kind].filter(Boolean).join(' · '))+'</small></div><div><strong>' + metric(row.price,dollars) + '</strong> ' + badge(row.change_pct) +
-      '<small>Close · ' + esc(label(row.as_of)) + '</small></div></div>' +
+      '<small>' + (coverage.forRow(row).date?'Close · '+esc(row.as_of):positive(row.price)?'Date unavailable':'No close') + '</small></div></div>' +
+      closeNote(row,coverage) +
       '<section class="rd-chart"><h3 data-chart-title>Closing price</h3><div class="rd-chart-controls"><div class="rd-ranges" aria-label="Chart timeframe">' +
       Object.keys(windows).map(r => '<button type="button" data-range="' + r + '" aria-pressed="' + (r==='6M') + '" ' +
         (windows[r]>6 && !row.history_5y?.length ? 'disabled':'') + '>' + r + '</button>').join('') +
@@ -319,6 +362,8 @@ window.CompassResearch = (() => {
 
   function screener(root,data,known) {
     const rows = data.tickers, pageSize = 15;
+    const closes=closeCoverage(rows,data.benchmark);
+    const dateGroups={all:'All',latest:'Latest',earlier:'Earlier',missing:'Missing'};
     const available=new Set(rows.map(row=>row.symbol));
     let saved=readWatchlist();
     root.innerHTML = '<div class="rd-layout"><section class="panel rd-list"><h2>Ticker screener</h2>' +
@@ -328,6 +373,10 @@ window.CompassResearch = (() => {
       '<label>Instrument type<select data-kind>'+ selectOptions(rows,r=>r.kind,'All types') + '</select></label>' +
       '<label>Sector<select data-sector>'+ selectOptions(rows,r=>r.sector,'All sectors') + '</select></label>' +
       '<label>Trend<select data-trend>'+ selectOptions(rows,r=>r.technicals?.trend,'All trends') + '</select></label></div>' +
+      '<fieldset class="rd-dates"><legend>Close date <span>'+(closes.latest?'Latest · '+closes.latest:'No dated closes')+'</span></legend>'+
+        Object.entries(dateGroups).map(([key,name])=>'<label><input type="radio" name="rd-close-date" value="'+key+'"'+(key==='all'?' checked':'')+'>'+
+          '<span>'+name+' <strong data-dates="'+key+'"></strong></span></label>').join('')+
+      '</fieldset>'+
       '<details class="rd-value"><summary>Valuation filters <span data-active></span></summary>' +
       '<div class="rd-filters"><label>Market cap (USD)<select data-cap>'+capBands.map(([name],i)=>'<option value="'+i+'">'+name+'</option>').join('')+'</select></label>' +
       '<label>P/E basis<select data-basis><option value="pe_trailing">Trailing</option><option value="pe_forward">Forward</option></select></label>' +
@@ -336,14 +385,17 @@ window.CompassResearch = (() => {
       '<button type="button" data-clear-value>Clear valuation</button></div></details>' +
       '<div class="rd-watch"><button type="button" data-watch aria-pressed="false">Watchlist <span data-total></span></button><small role="status" data-storage></small></div>' +
       '<div class="rd-notice rd-missing" hidden><strong>Unavailable tickers</strong><small>These symbols are missing from the current feeds. They’ll stay saved unless you remove them.</small><ul></ul></div>' +
-      '<p class="meta" data-count aria-live="polite"></p><div class="table-wrap"><table><thead><tr><th>Instrument</th><th>Close</th><th>1 day</th></tr></thead><tbody></tbody></table></div>' +
-      '<nav class="rd-pages" aria-label="Screener pages"><button type="button" data-prev>Previous</button><small data-page></small><button type="button" data-next>Next</button></nav></section>' +
+      '<p class="meta" data-count role="status" aria-atomic="true"></p><div class="table-wrap"><table>'+
+        '<caption>Change is measured from the previous available close.</caption>'+
+        '<thead><tr><th scope="col">Instrument</th><th scope="col">Close</th><th scope="col">Change</th></tr></thead><tbody></tbody></table></div>' +
+      '<nav class="rd-pages" aria-label="Screener pages"><button type="button" data-prev>Previous</button><small data-page role="status"></small><button type="button" data-next>Next</button></nav></section>' +
       '<section class="panel rd-detail" aria-label="Ticker deep-dive" tabindex="-1"></section></div>';
     const body=query(root,'tbody'), detail=query(root,'.rd-detail'), pageNav=query(root,'.rd-pages');
     const search=query(root,'[data-search]'), sector=query(root,'[data-sector]'), trend=query(root,'[data-trend]');
     const venue=query(root,'[data-exchange]'), kind=query(root,'[data-kind]');
     const previous=query(root,'[data-prev]'), next=query(root,'[data-next]');
     const watch=query(root,'[data-watch]');
+    const dateFilter=query(root,'.rd-dates');
     const onlySaved=()=>watch.getAttribute('aria-pressed')==='true';
     const missing=query(root,'.rd-missing');
     const missingList=query(missing,'ul');
@@ -409,7 +461,7 @@ window.CompassResearch = (() => {
         const fundamentals={...row.fundamentals,...extra.fundamentals};
         // Keep the displayed cap consistent with the size filter and its retrieval date.
         if (positive(row.fundamentals?.market_cap)) fundamentals.market_cap=row.fundamentals.market_cap;
-        renderTicker(detail,{...row,...extra,fundamentals},data.benchmark,known);
+        renderTicker(detail,{...row,...extra,fundamentals},data.benchmark,known,closes);
       };
       if (cache.has(row.symbol)) {show(cache.get(row.symbol)); return;}
       show();
@@ -434,6 +486,12 @@ window.CompassResearch = (() => {
       },200);
     }
     const fmt = n=>n.toLocaleString('en-US');
+    function closeCell(row) {
+      const {date,group}=closes.forRow(row);
+      if (!positive(row.price)) return '<td><small>No close</small></td>';
+      const stamp=date?'<time datetime="'+date+'">'+date+'</time>':'No date';
+      return '<td>'+metric(row.price,dollars)+'<small class="rd-date-'+group+'">'+stamp+'</small></td>';
+    }
     function valuationLine(row) {
       const parts=[];
       if (cap.selectedIndex) parts.push('Cap '+metric(row.fundamentals.market_cap,compact));
@@ -444,18 +502,22 @@ window.CompassResearch = (() => {
       const offset=page*pageSize;
       const slice=visible.slice(offset,offset+pageSize);
       const current=slice.includes(selected)?selected:slice[0];
-      query(root,'[data-count]').textContent=fmt(visible.length)+' of '+fmt(rows.length)+' instruments'+peCoverage;
+      const count=query(root,'[data-count]');
+      const summary=fmt(visible.length)+' of '+fmt(rows.length)+' instruments'+peCoverage;
+      if (count.textContent!==summary) count.textContent=summary;
       query(watch,'[data-total]').textContent='('+fmt(saved.size)+')';
       query(root,'[data-storage]').textContent=temporaryList ? 'Storage unavailable. Changes last until reload.' : 'Star tickers to save in this browser.';
       body.innerHTML = slice.map(r=>'<tr'+(r===current?' class="rd-selected"':'')+'><th scope="row">'+
         '<button type="button" data-star="'+esc(r.symbol)+'" aria-label="Watch '+esc(r.symbol)+'" aria-pressed="'+saved.has(r.symbol)+
         '" title="'+(saved.has(r.symbol)?'Remove from watchlist':'Add to watchlist')+'">'+(saved.has(r.symbol)?'★':'☆')+'</button> <button type="button" data-symbol="'+
         esc(r.symbol)+'" aria-pressed="'+(r===current)+'">'+esc(r.symbol)+'</button><small>'+esc(label(r.name))+
-        '</small>'+valuationLine(r)+'</th><td>'+metric(r.price,dollars)+'</td><td>'+badge(r.change_pct)+'</td></tr>').join('');
+        '</small>'+valuationLine(r)+'</th>'+closeCell(r)+'<td>'+badge(positive(r.price)?r.change_pct:null)+'</td></tr>').join('');
       pageNav.hidden=visible.length<=pageSize;
       previous.disabled=!page;
       next.disabled=offset+pageSize>=visible.length;
-      query(root,'[data-page]').textContent='Page '+fmt(page+1)+' of '+fmt(Math.ceil(visible.length/pageSize));
+      const pageLabel=query(root,'[data-page]');
+      const pageText=pageNav.hidden?'':'Page '+fmt(page+1)+' of '+fmt(Math.ceil(visible.length/pageSize));
+      if (pageLabel.textContent!==pageText) pageLabel.textContent=pageText;
       if (!current || selected!==current || !detail.firstChild) present(current);
       if (forceFocus) detail.focus();
     }
@@ -505,6 +567,14 @@ window.CompassResearch = (() => {
         const rank=r=>r.symbol===alias || r.provider_symbol===q ? 0 : r.symbol.startsWith(alias)?1:2;
         visible.sort((a,b)=>rank(a)-rank(b) || a.symbol.localeCompare(b.symbol));
       }
+      const counts={all:visible.length,latest:0,earlier:0,missing:0};
+      for (const r of visible) counts[closes.forRow(r).group]++;
+      for (const output of dateFilter.querySelectorAll('[data-dates]')) {
+        const count=fmt(counts[output.dataset.dates]);
+        if (output.textContent!==count) output.textContent=count;
+      }
+      const selectedDate=query(dateFilter,'input:checked').value;
+      if (selectedDate!=='all') visible=visible.filter(r=>closes.forRow(r).group===selectedDate);
       visible=applyValuation(visible);
       if (q && visible[0] && (visible[0].symbol===alias || visible[0].provider_symbol===q) && selected!==visible[0]) present(visible[0]);
       page=keepPage ? Math.max(0,Math.min(page,Math.ceil(visible.length/pageSize)-1)) : 0;
@@ -578,8 +648,16 @@ window.CompassResearch = (() => {
       const b=e.target.closest('[data-symbol]');
       if (b) {const row=visible.find(r=>r.symbol===b.dataset.symbol); if(row!==selected) present(row); drawPage(true);}
     };
-    previous.onclick=()=>{if(page>0){page--;drawPage();}};
-    next.onclick=()=>{if((page+1)*pageSize<visible.length){page++;drawPage();}};
+    function changePage(delta) {
+      const index=page+delta;
+      if (index<0 || index*pageSize>=visible.length) return;
+      page=index;
+      drawPage();
+      query(body,'[data-symbol]')?.focus();
+    }
+    previous.onclick=()=>changePage(-1);
+    next.onclick=()=>changePage(1);
+    dateFilter.onchange=()=>filter();
     search.oninput=()=>filter();
     for(const control of [sector,trend,venue,kind,cap,basis,limit]) control.onchange=()=>filter();
     filter();
@@ -588,10 +666,17 @@ window.CompassResearch = (() => {
   function mount(root, known) {
     root.innerHTML = '<div class="rd-desk"><div class="page-heading"><div><h1>Investment research</h1><p class="meta" data-updated>Last Updated · Loading…</p></div></div>' +
       '<section class="panel rd-context" aria-label="Macro and sector context"><div class="rd-head"><h2>Market context</h2><small data-macro-time></small></div><div data-macro></div></section>' +
-      '<div data-research></div><details class="rd-methods"><summary>Sources and signal methodology</summary><p>Prices are completed US daily closes from Yahoo Finance. SPY comparisons use percentage price changes from the first shared close, excluding dividends. The Treasury badge measures the percentage change in the yield. Sector returns use SPDR sector ETFs.</p>' +
-      '<p>NYSE coverage follows Nasdaq Trader’s daily primary-listing directory and includes NYSE American and NYSE Arca. Share classes, preferred shares, listed fund shares and ETFs are searchable individually. Quote dates can vary by instrument. New listings need 200 sessions before a trend is available. Sector classifications and listing market caps come from Nasdaq. During outages the screener can reuse a cap for up to 14 days from retrieval.</p>' +
-      '<p>FINVIZ supplies stock multiples, additional market caps and year-over-year trailing revenue and EPS growth. Trailing P/E uses reported earnings and forward P/E uses estimates. These snapshots can differ in time from the displayed close. A maximum includes the boundary and excludes missing or nonpositive ratios. P/E checks cover up to 15 stocks at a time and last until you leave this page. ETFs are excluded from P/E comparisons. Trailing free cash flow comes from Yahoo Finance. A dash marks unavailable or inapplicable values.</p>' +
-      '<p>SMAs average the last 50 or 200 closing prices. RSI uses Wilder’s 14-session smoothing. Volatility uses the sample standard deviation of 30 daily log returns, annualized by √252. Uptrend requires close &gt; SMA 50 &gt; SMA 200. Downtrend reverses that order. Other readings are mixed.</p></details></div>';
+      '<div data-research></div><details class="rd-methods"><summary>Sources and signal methodology</summary>' +
+      '<h3>Reading the dates</h3><p>The update time tells you when the files were generated. The listing date comes from Nasdaq Trader’s directory. The date beside each price is the trading date of that observation.</p>'+
+      '<p><strong>Latest</strong> uses the newest dated price in the loaded screener, even when you narrow your search. <strong>Earlier</strong> includes older observations. <strong>Missing</strong> means the feed lacks a price or a valid date. Counts reflect search, watchlist and listing filters before valuation limits.</p>'+
+      '<p>Change compares the last two available closes for that instrument. They can be several sessions apart. When SPY has both dates, the detail view counts its closes after the instrument’s date through the latest date. Weekends and holidays add no sessions.</p>'+
+      '<h3>Prices and comparisons</h3><p>Yahoo Finance supplies US closing prices. If a daily bar is missing, the refresh can use a verified regular-session price for that date. The detail view flags this substitution. A dash marks an unavailable or inapplicable value.</p>'+
+      '<p>SPY comparisons show price changes from the first shared close, excluding dividends. The Treasury figure measures the percentage change in the yield. Sector returns use SPDR sector ETFs.</p>'+
+      '<h3>Listings and valuation</h3><p>NYSE coverage includes NYSE American and NYSE Arca. Share classes, preferred shares, listed fund shares and ETFs are searchable individually. Nasdaq supplies sectors and listing market caps. During outages the screener can reuse a cap for up to 14 days from retrieval.</p>'+
+      '<p>FINVIZ supplies stock multiples, additional market caps and year-over-year trailing revenue and EPS growth. Yahoo Finance supplies trailing free cash flow. These snapshots can differ in time from the displayed close.</p>'+
+      '<p>Trailing P/E uses reported earnings and forward P/E uses estimates. The maximum includes the boundary and excludes ETFs and missing or nonpositive ratios. Checks cover up to 15 stocks at a time and last until you leave this page.</p>'+
+      '<h3>Technical signals</h3><p>Simple moving averages (SMAs) use the last 50 or 200 closes. A trend requires 200 closes. Uptrend means close &gt; SMA 50 &gt; SMA 200. Downtrend reverses that order. Other readings are mixed.</p>'+
+      '<p>RSI uses Wilder’s 14-period smoothing. Volatility uses the sample standard deviation of 30 log returns between consecutive available prices, annualized by √252.</p></details></div>';
     const desk = root.firstElementChild;
     async function refreshMacro() {
       const section=query(desk,'[data-macro]');

@@ -16,6 +16,12 @@ Open [the local screener](http://127.0.0.1:8287). It needs an internet connectio
 
 Search for a ticker such as BRK.B, choose an exchange or instrument type, and open its price chart. Toggle Compare SPY to see cumulative price returns from the first shared close. The detail panel includes moving averages, RSI, realized volatility and available company fundamentals.
 
+## Compare closing dates
+
+**Close date** separates prices by trading date. Latest matches the newest dated close across the loaded screener. Earlier shows older prices. Missing keeps new listings and other instruments searchable when a price or date is unavailable. The counts follow the search, watchlist and listing filters before valuation limits. Use the arrow keys to change groups.
+
+The directory date tells you when the listing roster was compiled. Each price has its own date, and Change compares the two most recent available prices for that instrument. In the detail view, the count of later SPY closes uses observed dates and excludes weekends and exchange holidays. If either date is missing from SPY history, the screener shows dates alone.
+
 ## Test an earnings assumption
 
 For a stock with positive trailing earnings and four or five recent consecutive quarterly P/E ratios, open **Historical P/E · Bull and bear cases**. Change the earnings per share (EPS) assumption to see how the three prices respond. The reference price stays fixed at the trailing EPS times the trailing P/E from a single FINVIZ snapshot. It can differ from the last market close.
